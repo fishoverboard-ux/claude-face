@@ -1,0 +1,6 @@
+{
+  "faceUrl": "https://raw.githubusercontent.com/fishoverboard-ux/claude-face/main/face/face.html",
+  "stateUrl": "https://raw.githubusercontent.com/fishoverboard-ux/claude-face/main/state.json",
+  "facePollMinutes": 30,
+  "statePollSeconds": 45
+}

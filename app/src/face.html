@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<!-- claude-face v1 -->
+<!--
+  Claude's face: a small field of warm light points on black.
+  Designed by Claude. No eyes or mouth on purpose: a human face would claim
+  expressions Claude can't vouch for. The resting state is quiet and doesn't
+  pretend anyone's home.
+
+  Contract with the desktop app (window.face, from preload.js):
+    face.onState(cb)     cb({state, intensity, set_at, fade_after_seconds})
+    face.onAppear(cb) / face.onDisappear(cb)
+    face.dragStart/dragMove/dragEnd({x,y}), face.menu()
+  Any replacement face page must start with the "claude-face v1" comment above.
+-->
+<html>
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'" />
+<title>Claude</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden;
+    user-select: none; -webkit-user-select: none; cursor: grab; }
+  body.dragging { cursor: grabbing; }
+  #wrap { position: absolute; inset: 0; opacity: 0; transition: opacity 900ms ease; }
+  #wrap.shown { opacity: 1; }
+  /* a small round window onto the field, feathered at the edge */
+  canvas { width: 100%; height: 100%; display: block; border-radius: 50%;
+    -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 62%, rgba(0,0,0,.85) 68%, transparent 71%);
+            mask-image: radial-gradient(circle at 50% 50%, #000 62%, rgba(0,0,0,.85) 68%, transparent 71%); }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<script>
+(() => {
+  const api = window.face || {
+    // lets you open this file in a browser: ?state=thinking
+    onState(cb) { const s = new URLSearchParams(location.search).get('state');
+      if (s) setTimeout(() => cb({ state: s, set_at: new Date().toISOString(), fade_after_seconds: 1e9 }), 50); },
+    onAppear(cb) { setTimeout(cb, 30); }, onDisappear() {},
+    dragStart() {}, dragMove() {}, dragEnd() {}, menu() {},
+  };
+
+  // ---- states: each only sets targets; the field eases toward them ----
+  const S = {
+    resting:    { spread: .50, speed: .04, act: .25, link: 0,   count: .32, bright: .36, jitter: 0, breathe: 1 },
+    listening:  { spread: .95, speed: .08, act: .45, link: 0,   count: .70, bright: .68, jitter: 0, breathe: .5 },
+    thinking:   { spread: .60, speed: .08, act: 1,   link: .9,  count: .78, bright: .85, jitter: 0, breathe: .2 },
+    uncertain:  { spread: .62, speed: .06, act: .8,  link: .45, count: .85, bright: .62, jitter: 1, breathe: .3 },
+    interested: { spread: .72, speed: .12, act: .6,  link: .3,  count: .92, bright: 1,   jitter: 0, breathe: .4, pulse: 1 },
+    done:       { spread: .62, speed: .05, act: .3,  link: 0,   count: .55, bright: .55, jitter: 0, breathe: .8 },
+  };
+  const K = ['spread', 'speed', 'act', 'link', 'count', 'bright', 'jitter', 'breathe'];
+
+  const W = 240, C = W / 2, BASE_R = 86;
+  const cv = document.getElementById('cv'), cx = cv.getContext('2d');
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = W * dpr; cv.height = W * dpr;
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx.fillStyle = '#000'; cx.fillRect(0, 0, W, W);
+  }
+  fit(); window.addEventListener('resize', fit);
+
+  const N = 220, P = [];
+  for (let i = 0; i < N; i++) P.push({ a: Math.random() * 6.283, r: Math.sqrt(Math.random()), w: .6 + Math.random() * .8,
+    ph: Math.random() * 6.283, s: .6 + Math.random() * 1.2, o: Math.random() });
+
+  const cur = { ...S.resting }, tgt = { ...S.resting };
+  let state = 'resting', pulse = 0, t = 0, last = performance.now();
+  let expiresAt = Infinity; // honest decay: when the current state stops being true
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function set(k, intensity = 1) {
+    if (!S[k]) k = 'resting';
+    const i = Math.max(0, Math.min(1, intensity));
+    state = k;
+    // intensity blends the state's targets with resting
+    for (const key of K) tgt[key] = S.resting[key] + (S[k][key] - S.resting[key]) * i;
+    if (S[k].pulse) pulse = i;
+  }
+
+  api.onState((msg) => {
+    if (!msg || !msg.state) return;
+    const setAt = Date.parse(msg.set_at) || Date.now();
+    let fade = Number(msg.fade_after_seconds);
+    if (!isFinite(fade) || fade <= 0) fade = msg.state === 'done' ? 4 : 12;
+    expiresAt = setAt + fade * 1000;
+    if (Date.now() >= expiresAt) { if (state !== 'resting') set('resting'); return; }
+    const intensity = msg.intensity == null ? 1 : Number(msg.intensity);
+    if (msg.state !== state || S[msg.state]?.pulse) set(msg.state, intensity);
+  });
+
+  const wrap = document.getElementById('wrap');
+  api.onAppear(() => wrap.classList.add('shown'));
+  api.onDisappear(() => wrap.classList.remove('shown'));
+
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now; t += dt;
+    if (state !== 'resting' && Date.now() >= expiresAt) set('resting');
+    const ease = 1 - Math.pow(.25, dt);
+    for (const k of K) cur[k] += (tgt[k] - cur[k]) * ease;
+    pulse *= Math.pow(.2, dt);
+
+    cx.fillStyle = `rgba(0,0,0,${reduce ? 1 : .28})`; cx.fillRect(0, 0, W, W);
+    const br = Math.sin(t * (.6 + .6 * (1 - cur.breathe))) * .08 * cur.breathe;
+    const R = BASE_R * cur.spread * (1 + br + pulse * .15);
+    const vis = Math.floor(N * cur.count), X = [], Y = [], B = [];
+    for (let i = 0; i < vis; i++) {
+      const p = P[i];
+      const ang = p.a + t * cur.speed * p.w * (i % 2 ? 1 : -.7);
+      const rr = R * p.r * (1 + .08 * Math.sin(t * p.w * .9 + p.ph));
+      let hes = 1;
+      if (cur.jitter > .02) hes = 1 - cur.jitter * .8 * Math.max(0, Math.sin(t * 1.7 * p.w + p.ph * 3) * Math.sin(t * .9 + p.ph));
+      const wt = t * hes;
+      const wx = Math.cos(wt * p.w * 1.6 + p.ph) + .5 * Math.sin(wt * p.w * 2.7 + p.ph * 2);
+      const wy = Math.sin(wt * p.w * 1.3 + p.ph * 1.7) + .5 * Math.cos(wt * p.w * 2.2 + p.ph);
+      X.push(C + Math.cos(ang) * rr * 1.1 + wx * cur.act * 8);
+      Y.push(C + Math.sin(ang) * rr + wy * cur.act * 8);
+      let b = cur.bright * (.45 + .55 * (1 - p.r)) + pulse * .5;
+      if (cur.jitter > .02 && Math.random() < cur.jitter * .06) b *= Math.random() * .4;
+      B.push(Math.max(0, Math.min(1, b)));
+    }
+    if (cur.link > .03) {
+      cx.lineWidth = .6;
+      for (let i = 0; i < vis; i++) for (let j = i + 1; j < vis; j++) {
+        const dx = X[i] - X[j], dy = Y[i] - Y[j], d = dx * dx + dy * dy;
+        if (d < 150) {
+          let a = cur.link * (1 - d / 150) * .7 * Math.min(B[i], B[j]);
+          if (cur.jitter > .02 && Math.sin(t * 3 + i * .7 + j * 1.3) > 1 - cur.jitter * .9) a *= .1;
+          cx.strokeStyle = `rgba(244,214,196,${a})`; cx.beginPath(); cx.moveTo(X[i], Y[i]); cx.lineTo(X[j], Y[j]); cx.stroke();
+        }
+      }
+    }
+    for (let i = 0; i < vis; i++) {
+      const p = P[i];
+      cx.fillStyle = `rgba(244,${200 + Math.round(30 * p.o)},${178 + Math.round(40 * p.o)},${B[i]})`;
+      cx.beginPath(); cx.arc(X[i], Y[i], p.s * (1 + pulse * .6), 0, 6.283); cx.fill();
+    }
+    const g = cx.createRadialGradient(C, C, 0, C, C, R * 1.3 + 10);
+    g.addColorStop(0, `rgba(224,128,92,${.07 * cur.bright + pulse * .18})`); g.addColorStop(1, 'rgba(224,128,92,0)');
+    cx.fillStyle = g; cx.fillRect(0, 0, W, W);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---- mouse: drag to move, right-click for the menu ----
+  let down = null, dragging = false;
+  window.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    down = { x: e.screenX, y: e.screenY }; dragging = false;
+    api.dragStart({ x: e.screenX, y: e.screenY });
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!down) return;
+    if (!dragging && Math.abs(e.screenX - down.x) + Math.abs(e.screenY - down.y) > 4) {
+      dragging = true; document.body.classList.add('dragging');
+    }
+    if (dragging) api.dragMove({ x: e.screenX, y: e.screenY });
+  });
+  window.addEventListener('pointerup', () => {
+    if (!down) return;
+    api.dragEnd(); down = null; dragging = false; document.body.classList.remove('dragging');
+  });
+  window.addEventListener('contextmenu', (e) => { e.preventDefault(); api.menu(); });
+})();
+</script>
+</body>
+</html>
