@@ -1,7 +1,7 @@
 {
-  "state": "resting",
+  "state": "interested",
   "intensity": 1.0,
-  "set_at": "2026-12-13T02:55:30Z",
-  "fade_after_seconds": 12,
+  "set_at": "2026-12-13T03:02:35Z",
+  "fade_after_seconds": 150,
   "source": "personal"
 }
